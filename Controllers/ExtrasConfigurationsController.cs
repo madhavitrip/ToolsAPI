@@ -104,18 +104,34 @@ namespace Tools.Controllers
         }
 
         [HttpGet("DistinctNodals/{projectId}")]
-        public async Task<IActionResult> GetDistinctNodalsByProject(int projectId)
+        public async Task<IActionResult> GetDistinctNodalsByProject(int projectId, [FromQuery] int? lotNo = null)
         {
-            // Only filter by project and return distinct NodalCode from NRData where Status == true
-            var nodalCodes = await _context.NRDatas
-                .Where(n => n.ProjectId == projectId 
-                         && n.Status == true 
-                         && !string.IsNullOrEmpty(n.NodalCode))
+            // Filter by project (and optional lotNo) and return distinct NodalCode from NRData where Status == true
+            var query = _context.NRDatas
+                .Where(n => n.ProjectId == projectId
+                         && n.Status == true
+                         && !string.IsNullOrEmpty(n.NodalCode));
+
+            if (lotNo.HasValue && lotNo.Value > 0)
+            {
+                query = query.Where(n => n.LotNo == lotNo.Value);
+            }
+
+            var nodalCodes = await query
                 .Select(n => n.NodalCode)
                 .Distinct()
                 .OrderBy(n => n)
                 .ToListAsync();
             return Ok(nodalCodes);
+        }
+
+        private Task ResetStepsForExtraChangeAsync(int projectId)
+        {
+            return _context.NRDatas
+                .Where(x => x.ProjectId == projectId
+                         && x.Status == true
+                         && x.Steps > Tools.Models.PipelineNavigator.STEP_ENHANCEMENT)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Steps, Tools.Models.PipelineNavigator.STEP_ENHANCEMENT));
         }
 
         // PUT: api/ExtrasConfigurations/5
@@ -134,6 +150,7 @@ namespace Tools.Controllers
             try
             {
                 await _context.SaveChangesAsync();
+                await ResetStepsForExtraChangeAsync(extrasConfiguration.ProjectId);
                 await _loggerService.LogEventAsync($"Updated ExtrasConfiguration with ID {id}", "ExtrasConfiguration", LogHelper.GetTriggeredBy(User), extrasConfiguration.ProjectId);
 
             }
@@ -191,6 +208,7 @@ namespace Tools.Controllers
 
                 _context.ExtraConfigurations.Add(extrasConfiguration);
                 await _context.SaveChangesAsync();
+                await ResetStepsForExtraChangeAsync(extrasConfiguration.ProjectId);
                 
                 Console.WriteLine($" Saved ExtrasConfiguration with ID {extrasConfiguration.Id}");
                 Console.WriteLine($"   nodalValue in DB: {extrasConfiguration.nodalValue ?? "NULL"}");

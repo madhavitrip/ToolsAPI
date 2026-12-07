@@ -4905,7 +4905,30 @@ namespace Tools.Controllers
                 var envelopeBreaking = new List<EnvelopeBreakage>();
                 var extra = new List<ExtraEnvelopes>();
 
-                if (!lotNo.HasValue)
+                if (lotNo.HasValue)
+                {
+                    var catchNos = nrDataList
+                        .Select(n => n.CatchNo)
+                        .Where(c => !string.IsNullOrEmpty(c))
+                        .Distinct()
+                        .ToList();
+
+                    envelopeResults = await _context.EnvelopeBreakingResults
+                        .Where(e => e.ProjectId == ProjectId && nrDataIds.Contains(e.NrDataId))
+                        .ToListAsync();
+
+                    var envelopeResultIds = envelopeResults.Select(e => e.Id).ToList();
+                    boxResults = await _context.BoxBreakingResults
+                        .Where(b => b.ProjectId == ProjectId
+                                 && b.EnvelopeBreakingResultId.HasValue
+                                 && envelopeResultIds.Contains(b.EnvelopeBreakingResultId.Value))
+                        .ToListAsync();
+
+                    extra = await _context.ExtrasEnvelope
+                        .Where(s => s.ProjectId == ProjectId && catchNos.Contains(s.CatchNo))
+                        .ToListAsync();
+                }
+                else
                 {
                     envelopeResults = await _context.EnvelopeBreakingResults
                         .Where(e => e.ProjectId == ProjectId)
@@ -4972,7 +4995,11 @@ namespace Tools.Controllers
                 {
                     item.Status = 0;
                 }
-                if (envelopeBreaking.Any())
+                foreach (var item in envelopeBreaking)
+                {
+                    item.Status = false;
+                }
+                if (envelopeResults.Any())
                 {
                     _context.EnvelopeBreakingResults.RemoveRange(envelopeResults);
                 }
