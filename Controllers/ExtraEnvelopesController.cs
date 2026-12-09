@@ -221,7 +221,11 @@ namespace Tools.Controllers
                         .ToListAsync();
 
                     if (!envelopesToUse.Any())
-                        return BadRequest("No existing ExtraEnvelope data found for report.");
+                        return Ok(new
+                        {
+                            message = "Skipped ExtraEnvelope processing: Extra Processing As Per NR is enabled and no existing ExtraEnvelope data was found.",
+                            skipped = true
+                        });
                 }
                 else
                 {

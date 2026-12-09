@@ -175,11 +175,19 @@ namespace Tools.Controllers
                 var allProjectNodals = new List<ProjectNodalGroup>();
                 if (attachExtraForAllNodal)
                 {
-                    var nodalRows = await _context.NRDatas
-                        .Where(n => n.ProjectId == ProjectId && n.Status == true && !string.IsNullOrEmpty(n.NodalCode))
+                    var nodalQuery = _context.NRDatas
+                        .Where(n => n.ProjectId == ProjectId && n.Status == true && !string.IsNullOrEmpty(n.NodalCode));
+
+                    if (lotNo.HasValue)
+                    {
+                        nodalQuery = nodalQuery.Where(n => n.LotNo == lotNo.Value);
+                    }
+
+                    var nodalRows = await nodalQuery
                         .Select(n => new
                         {
                             n.Id,
+                            n.LotNo,
                             n.NodalCode,
                             n.NodalSort,
                             n.Route,
@@ -192,10 +200,11 @@ namespace Tools.Controllers
                         .ToListAsync();
 
                     allProjectNodals = nodalRows
-                        .GroupBy(n => n.NodalCode!)
+                        .GroupBy(n => new { n.LotNo, n.NodalCode })
                         .Select(g => new ProjectNodalGroup
                         {
-                            NodalCode = g.Key,
+                            LotNo = g.Key.LotNo,
+                            NodalCode = g.Key.NodalCode!,
                             NodalSort = g.Max(n => n.NodalSort),
                             Route = g.Select(n => n.Route).FirstOrDefault(r => !string.IsNullOrEmpty(r)) ?? "",
                             RouteSort = g.Max(n => n.RouteSort),
@@ -452,7 +461,7 @@ namespace Tools.Controllers
                 {
                     if (!attachExtraForAllNodal || string.IsNullOrEmpty(targetCatchNo) || referenceNrData == null) return;
 
-                    foreach (var nodal in allProjectNodals)
+                    foreach (var nodal in allProjectNodals.Where(n => n.LotNo == referenceNrData.LotNo))
                     {
                         if (nodalExtrasAddedForNodalCatch.Contains((nodal.NodalCode, targetCatchNo)))
                             continue;
@@ -1677,6 +1686,7 @@ namespace Tools.Controllers
 
         private class ProjectNodalGroup
         {
+            public int LotNo { get; set; }
             public string NodalCode { get; set; } = "";
             public double NodalSort { get; set; }
             public string Route { get; set; } = "";

@@ -4884,71 +4884,37 @@ namespace Tools.Controllers
         {
             try
             {
-                // Get all related data
                 var nrDataQuery = _context.NRDatas.Where(d => d.ProjectId == ProjectId);
                 if (lotNo.HasValue)
                 {
                     nrDataQuery = nrDataQuery.Where(d => d.LotNo == lotNo.Value);
                 }
-                var nrDataList = await nrDataQuery.ToListAsync();
 
-                var nrDataIds = nrDataList.Select(n => n.Id).ToList();
                 var conflictQuery = _context.ConflictingFields.Where(c => c.ProjectId == ProjectId);
                 if (lotNo.HasValue)
                 {
-                    conflictQuery = conflictQuery.Where(c => nrDataIds.Contains(c.NRDataId));
+                    conflictQuery = conflictQuery.Where(c => nrDataQuery.Select(n => n.Id).Contains(c.NRDataId));
                 }
-                var conflictList = await conflictQuery.ToListAsync();
 
-                var envelopeResults = new List<EnvelopeBreakingResult>();
-                var boxResults = new List<BoxBreakingResult>();
-                var envelopeBreaking = new List<EnvelopeBreakage>();
-                var extra = new List<ExtraEnvelopes>();
+                var envelopeResultsQuery = lotNo.HasValue
+                    ? _context.EnvelopeBreakingResults.Where(e => e.ProjectId == ProjectId && nrDataQuery.Select(n => n.Id).Contains(e.NrDataId))
+                    : _context.EnvelopeBreakingResults.Where(e => e.ProjectId == ProjectId);
 
-                if (lotNo.HasValue)
-                {
-                    var catchNos = nrDataList
-                        .Select(n => n.CatchNo)
-                        .Where(c => !string.IsNullOrEmpty(c))
-                        .Distinct()
-                        .ToList();
+                var boxResultsQuery = lotNo.HasValue
+                    ? _context.BoxBreakingResults.Where(b => b.ProjectId == ProjectId
+                                                          && b.EnvelopeBreakingResultId.HasValue
+                                                          && envelopeResultsQuery.Select(e => e.Id).Contains(b.EnvelopeBreakingResultId.Value))
+                    : _context.BoxBreakingResults.Where(b => b.ProjectId == ProjectId);
 
-                    envelopeResults = await _context.EnvelopeBreakingResults
-                        .Where(e => e.ProjectId == ProjectId && nrDataIds.Contains(e.NrDataId))
-                        .ToListAsync();
-
-                    var envelopeResultIds = envelopeResults.Select(e => e.Id).ToList();
-                    boxResults = await _context.BoxBreakingResults
-                        .Where(b => b.ProjectId == ProjectId
-                                 && b.EnvelopeBreakingResultId.HasValue
-                                 && envelopeResultIds.Contains(b.EnvelopeBreakingResultId.Value))
-                        .ToListAsync();
-
-                    extra = await _context.ExtrasEnvelope
-                        .Where(s => s.ProjectId == ProjectId && catchNos.Contains(s.CatchNo))
-                        .ToListAsync();
-                }
-                else
-                {
-                    envelopeResults = await _context.EnvelopeBreakingResults
-                        .Where(e => e.ProjectId == ProjectId)
-                        .ToListAsync();
-
-                    boxResults = await _context.BoxBreakingResults
-                        .Where(b => b.ProjectId == ProjectId)
-                        .ToListAsync();
-
-                    envelopeBreaking = await _context.EnvelopeBreakages
-                        .Where(e => e.ProjectId == ProjectId && (e.Status == true)).ToListAsync();
-
-                    extra = await _context.ExtrasEnvelope
-                        .Where(s => s.ProjectId == ProjectId).ToListAsync();
-                }
+                var extraQuery = lotNo.HasValue
+                    ? _context.ExtrasEnvelope.Where(s => s.ProjectId == ProjectId
+                                                      && nrDataQuery.Where(n => !string.IsNullOrEmpty(n.CatchNo)).Select(n => n.CatchNo).Contains(s.CatchNo))
+                    : _context.ExtrasEnvelope.Where(s => s.ProjectId == ProjectId);
 
                 // If nothing exists for the project
-                if (!nrDataList.Any() &&
-                    !envelopeResults.Any() &&
-                    !boxResults.Any())
+                if (!await nrDataQuery.AnyAsync() &&
+                    !await envelopeResultsQuery.AnyAsync() &&
+                    !await boxResultsQuery.AnyAsync())
                 {
                     return NotFound($"No records found for ProjectId {ProjectId}");
                 }
@@ -4968,42 +4934,20 @@ namespace Tools.Controllers
                     }
                 }
 
-                // Soft delete NRData
-                foreach (var item in nrDataList)
+                // Bulk soft/hard deletes directly in SQL without loading entities into memory
+                int boxResultsCount = await boxResultsQuery.ExecuteUpdateAsync(s => s.SetProperty(b => b.Status, false));
+                int conflictsCount = await conflictQuery.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, false));
+                await extraQuery.ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, 0));
+
+                if (!lotNo.HasValue)
                 {
-                    item.Status = false;
+                    await _context.EnvelopeBreakages
+                        .Where(e => e.ProjectId == ProjectId && e.Status == true)
+                        .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, false));
                 }
 
-                // Soft delete EnvelopeBreakingResults
-                foreach (var item in envelopeResults)
-                {
-                    item.Status = false;
-                }
-
-                // Soft delete BoxBreakingResults
-                foreach (var item in boxResults)
-                {
-                    item.Status = false;
-                }
-
-                // Soft delete ConflictingFields
-                foreach (var item in conflictList)
-                {
-                    item.Status = false; // Change to false if Status is bool
-                }
-                foreach(var item in extra)
-                {
-                    item.Status = 0;
-                }
-                foreach (var item in envelopeBreaking)
-                {
-                    item.Status = false;
-                }
-                if (envelopeResults.Any())
-                {
-                    _context.EnvelopeBreakingResults.RemoveRange(envelopeResults);
-                }
-                await _context.SaveChangesAsync();
+                int envelopeResultsCount = await envelopeResultsQuery.ExecuteDeleteAsync();
+                int nrDataCount = await nrDataQuery.ExecuteUpdateAsync(s => s.SetProperty(n => n.Status, false));
 
                 int userId = 0;
                 int.TryParse(User.Identity?.Name, out userId);
@@ -5019,10 +4963,10 @@ namespace Tools.Controllers
                 {
                     message = "Project records marked as inactive successfully.",
                     projectId = ProjectId,
-                    nrDataUpdated = nrDataList.Count,
-                    conflictsUpdated = conflictList.Count,
-                    envelopeResultsUpdated = envelopeResults.Count,
-                    boxResultsUpdated = boxResults.Count
+                    nrDataUpdated = nrDataCount,
+                    conflictsUpdated = conflictsCount,
+                    envelopeResultsUpdated = envelopeResultsCount,
+                    boxResultsUpdated = boxResultsCount
                 });
             }
             catch (Exception ex)
