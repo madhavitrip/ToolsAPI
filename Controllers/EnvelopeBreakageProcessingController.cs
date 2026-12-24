@@ -176,7 +176,7 @@ namespace Tools.Controllers
                 if (attachExtraForAllNodal)
                 {
                     var nodalRows = await _context.NRDatas
-                        .Where(n => n.ProjectId == ProjectId && n.Status == true && !string.IsNullOrEmpty(n.NodalCode))
+                        .Where(n => n.ProjectId == ProjectId && n.Status == true && !string.IsNullOrEmpty(n.NodalCode) && n.LotNo==lotNo)
                         .Select(n => new
                         {
                             n.Id,
@@ -1254,6 +1254,13 @@ namespace Tools.Controllers
                 if (!results.Any())
                     return NotFound("No envelope breaking results found");
 
+                // Build InnerEnvelope lookup: NrDataId → parsed key-value pairs (e.g. E10→5, E20→3)
+                var innerEnvLookup = await _context.EnvelopeBreakages
+                    .Where(e => e.ProjectId == ProjectId && e.Status == true)
+                    .ToDictionaryAsync(
+                        e => e.NrDataId,
+                        e => e.InnerEnvelope);
+
                 var fullData = new List<dynamic>();
 
                 foreach (var result in results)
@@ -1333,6 +1340,23 @@ namespace Tools.Controllers
                     rowDict["BookletSerial"] = result.BookletSerial ?? "";
                     rowDict["OmrSerial"] = result.OmrSerial ?? "";
                     rowDict["CourseName"] = result.CourseName ?? "";
+
+                    // Dynamic inner envelope columns: E10, E20, E30 … each becomes its own column
+                    if (result.NrDataId != 0 &&
+                        innerEnvLookup.TryGetValue(result.NrDataId, out var innerJson) &&
+                        !string.IsNullOrEmpty(innerJson))
+                    {
+                        try
+                        {
+                            var innerDict = JsonSerializer.Deserialize<Dictionary<string, string>>(innerJson);
+                            if (innerDict != null)
+                            {
+                                foreach (var kvp in innerDict)
+                                    rowDict[kvp.Key] = kvp.Value ?? "";
+                            }
+                        }
+                        catch { /* malformed JSON – skip inner envelope columns for this row */ }
+                    }
 
                     fullData.Add(row);
                 }
